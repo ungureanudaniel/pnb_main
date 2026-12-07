@@ -1,46 +1,97 @@
-let hot; // Global reference to Handsontable
+let vehicleGrid;
+
+function makeBlankRow() {
+  return {
+    owner: "",
+    categ: "",
+    identification_nr: "",
+    zona: "",
+    nr_aviz: "",
+    data_inceput: "",
+    data_sfarsit: "",
+    descriere: ""
+  };
+}
 
 document.addEventListener("DOMContentLoaded", function () {
-  const container = document.getElementById('vehicleTable');
-  const saveButton = document.getElementById('saveButton');
+  const container = document.getElementById("vehicleTable");
+  const saveButton = document.getElementById("saveButton");
+  const returnButton = document.getElementById("returnButton");
 
+  if (returnButton) {
+    returnButton.addEventListener("click", function () {
+      const targetUrl = returnButton.dataset.url || returnButton.getAttribute("url");
+      if (targetUrl) {
+        window.location.href = targetUrl;
+      }
+    });
+  }
+
+  // Only run grid logic on pages that have both #vehicleTable and #saveButton
   if (!container || !saveButton) {
-    console.error("Essential elements missing: #vehicleTable or #saveButton.");
     return;
   }
 
-  // Load dropdown data
   fetch(dropdownDataUrl)
     .then(res => {
       if (!res.ok) throw new Error("Failed to fetch dropdown data");
       return res.json();
     })
     .then(data => {
-      // Clean up old instance
-      if (hot) hot.destroy();
+      if (vehicleGrid) {
+        vehicleGrid.destroy();
+      }
 
-      // Init Handsontable
-      hot = new Handsontable(container, {
-        data: [],
-        rowHeaders: true,
-        colHeaders: [
-          'Proprietar', 'Categorie', 'Numar vehicul', 'Zona',
-          'Aviz #', 'Data start', 'Data sfarsit', 'Descriere'
-        ],
+      const initialRows = Array.from({ length: 10 }, makeBlankRow);
+
+      vehicleGrid = new Tabulator("#vehicleTable", {
+        data: initialRows,
+        height: "400px",
+        layout: "fitColumns",
+        clipboard: true,
+        clipboardPasteAction: "insert",
         columns: [
-          { data: 0, type: 'text' },
-          { data: 1, type: 'dropdown', source: data.categories || [] },
-          { data: 2, type: 'text' },
-          { data: 3, type: 'dropdown', source: data.areas || [] },
-          { data: 4, type: 'text' },
-          { data: 5, type: 'date', dateFormat: 'DD-MM-YYYY', correctFormat: true, allowInvalid: false },
-          { data: 6, type: 'date', dateFormat: 'DD-MM-YYYY', correctFormat: true, allowInvalid: false },
-          { data: 7, type: 'text' }
-        ],
-        stretchH: 'all',
-        minSpareRows: 5,
-        width: '100%',
-        licenseKey: 'non-commercial-and-evaluation'
+          { title: "Proprietar", field: "owner", editor: "input" },
+          {
+            title: "Categorie",
+            field: "categ",
+            editor: "list",
+            editorParams: { values: data.categories || [], autocomplete: true }
+          },
+          { title: "Numar vehicul", field: "identification_nr", editor: "input" },
+          {
+            title: "Zona",
+            field: "zona",
+            editor: "list",
+            editorParams: { values: data.areas || [], autocomplete: true }
+          },
+          { title: "Aviz #", field: "nr_aviz", editor: "input" },
+          {
+            title: "Data start",
+            field: "data_inceput",
+            editor: "input",
+            headerTooltip: "DD-MM-YYYY or YYYY-MM-DD"
+          },
+          {
+            title: "Data sfarsit",
+            field: "data_sfarsit",
+            editor: "input",
+            headerTooltip: "DD-MM-YYYY or YYYY-MM-DD"
+          },
+          { title: "Descriere", field: "descriere", editor: "input" }
+        ]
+      });
+
+      // Attach cellEdited listener inside after vehicleGrid is created
+      vehicleGrid.on("cellEdited", function (cell) {
+        const rows = vehicleGrid.getRows();
+        const lastRow = rows[rows.length - 1];
+        if (lastRow && cell.getRow() === lastRow) {
+          const val = String(cell.getValue() ?? "").trim();
+          if (val !== "") {
+            vehicleGrid.addRow(makeBlankRow(), false);
+          }
+        }
       });
     })
     .catch(err => {
@@ -48,15 +99,21 @@ document.addEventListener("DOMContentLoaded", function () {
       alert("Could not load dropdown options.");
     });
 
-  // Save handler
-  saveButton.addEventListener('click', () => {
-    if (!hot) return;
+  saveButton.addEventListener("click", function () {
+    if (!vehicleGrid) return;
 
-    const rawData = hot.getData();
-
-    const validData = rawData.filter(row =>
-      Array.isArray(row) && row.some(cell => cell !== null && cell !== "")
-    );
+    const validData = vehicleGrid.getData()
+      .map(row => [
+        row.owner || "",
+        row.categ || "",
+        row.identification_nr || "",
+        row.zona || "",
+        row.nr_aviz || "",
+        row.data_inceput || "",
+        row.data_sfarsit || "",
+        row.descriere || ""
+      ])
+      .filter(row => row.some(cell => String(cell).trim() !== ""));
 
     fetch(vehicleSaveUrl, {
       method: "POST",
@@ -66,12 +123,9 @@ document.addEventListener("DOMContentLoaded", function () {
       },
       body: JSON.stringify(validData)
     })
-      .then(res => {
-        if (!res.ok) throw new Error("Server returned an error");
-        return res.json();
-      })
-      .then(data => {
-        alert(data.message || "Saved successfully.");
+      .then(res => res.json().then(body => ({ ok: res.ok, body })))
+      .then(({ ok, body }) => {
+        alert(body.message || (ok ? "Saved successfully." : "Failed to save vehicle data."));
       })
       .catch(err => {
         console.error("Save failed:", err);
