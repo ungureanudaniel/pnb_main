@@ -1,9 +1,5 @@
-{% extends "admin/base_site.html" %}
-{% block content %}
-  <h1>{{ title }}</h1>
   <form method="post" enctype="multipart/form-data">
     {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit" class="default">Upload</button>
+    {{ excel_form.as_p }}
+    <button type="submit" name="excel_file" class="button button--primary top-40"><i class="fas fa-arrow-left"></i> Upload</button>
   </form>
-{% endblock %}

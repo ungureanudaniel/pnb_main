@@ -47,10 +47,10 @@
             <i class="fa fa-plus"></i> {% trans "Add New Vehicle" %}
           </a>
           <a href="{% url 'bulk_vehicle_entry' %}" class="btn btn-info">
-            <i class="fa fa-upload"></i> {% trans "Bulk Upload" %}
+            <i class="fa fa-upload"></i> {% trans "Upload Excel" %}
           </a>
-          <a class="btn btn-warning" href="{% url 'export_filtered_data' %}?q={{ query }}&category={{ selected_category }}&area={{ selected_area }}&year={{ selected_year }}&status={{ selected_status }}">
-            <i class="fa fa-download"></i> {% trans "Descarcă Excel" %}
+          <a href="{% static 'files/template_vehicule.xlsx' %}" download class="btn btn-secondary">
+            {% trans 'Download Excel Template' %}
           </a>
         </div>
 

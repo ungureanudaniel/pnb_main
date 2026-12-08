@@ -87,9 +87,10 @@ class VehicleForm(forms.ModelForm):
         self.fields['start_date'].required = True
         self.fields['end_date'].required = True
 
+
 class ExcelUploadForm(forms.Form):
     """Form for uploading an Excel file to import allowed vehicles."""
-    file = forms.FileField()
+    excel_file = forms.FileField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

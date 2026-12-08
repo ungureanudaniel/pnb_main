@@ -6,14 +6,13 @@ from django.http import HttpResponse, JsonResponse
 import csv
 import json
 import traceback
-from .forms import VehicleAccessAreaForm, VehicleForm, VehicleCategoryForm
+import openpyxl
+from .forms import ExcelUploadForm, VehicleAccessAreaForm, VehicleForm, VehicleCategoryForm
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Q
-from django.views.decorators.cache import cache_page
 from django.contrib.auth.decorators import login_required
-from django.views.decorators.csrf import csrf_exempt
 from datetime import date, datetime
 from django.utils import timezone
 from django.utils.text import slugify
@@ -271,23 +270,100 @@ def delete_vehicle(request, vehicle_id):
     }
     return render(request, 'access/confirm_delete.html', context)
 
+def parse_excel_date(value):
+    """
+    Parses a date value from the excel file.
+    """
+    if value is None or str(value).strip() == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    for fmt in ("%d.%m.%Y", "%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"Invalid date format: '{text}'")
+    
+
 #=================bulk vehicle upload===============================
 @login_required(login_url='signin')
 def bulk_vehicle_entry(request):
-    template = 'access/bulk_vehicle_entry.html'
-    """Render the editable table page for bulk vehicle entry."""
-    categories = list(VehicleCategory.objects.values_list('title', flat=True))
-    areas = list(AccessArea.objects.values_list('name', flat=True))
+    excel_form = ExcelUploadForm(request.POST or None, request.FILES or None)
+    
+    if request.method == "POST":
+        excel_file = request.FILES["excel_file"]
+        created = 0
+        errors = []
+        try:
+            wb = openpyxl.load_workbook(excel_file, data_only=True)
+            ws = wb.active
+            print(ws)
+            for idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+                vehicle_cols =list(row[:8]) if row else []
+                if not vehicle_cols or not any(v is not None and str(v).strip() != "" for v in vehicle_cols):
+                    continue
+                try:
+                    owner = str(vehicle_cols[0]).strip() if vehicle_cols[0] else ""
+                    categ = str(vehicle_cols[1]).strip() if vehicle_cols[1] else ""
+                    id_nr = (
+                        str(vehicle_cols[2]).strip().upper().replace(" ", "").replace("-", "")
+                        if vehicle_cols[2] else ""
+                    )
+                    zona = str(vehicle_cols[3]).strip() if vehicle_cols[3] else ""
+                    nr_aviz = str(vehicle_cols[4]).strip() if vehicle_cols[4] else ""
+                    if not all ([owner, categ, id_nr, zona, nr_aviz]):
+                        errors.append(f"Row {idx}: Missing required fields (owner, category, license plate, area, permit number)")
+                        continue
+                    data_inceput = parse_excel_date(vehicle_cols[5])
+                    data_sfarsit = parse_excel_date(vehicle_cols[6])
+                    descriere = "" if vehicle_cols[7] is None or str(vehicle_cols[7]).strip() == "…" else str(vehicle_cols[7]).strip()
 
-    return render(request, template, {
-        'categories': categories,
-        'areas': areas,
-    })
+                    if AllowedVehicles.objects.filter(identification_nr=id_nr, permit_nr=nr_aviz).exists():
+                        errors.append(f"Row {idx}: Vehicle {id_nr} with permit {nr_aviz} already exists.")
+                        continue
+
+                    # Get or create category and area
+                    categ_obj, category_created = VehicleCategory.objects.get_or_create(title=categ)
+                    zona_obj, area_created = AccessArea.objects.get_or_create(name=zona)
+
+                    vehicle = AllowedVehicles.objects.create(
+                        owner=owner,
+                        categ=categ_obj,
+                        identification_nr=id_nr,
+                        permit_nr=nr_aviz,
+                        start_date=data_inceput,
+                        end_date=data_sfarsit,
+                        description=descriere,
+                    )
+                    vehicle.area.set([zona_obj])
+                    created += 1
+                except Exception as row_err:
+                    errors.append(f"Row {idx}: {row_err}")
+                    print(f"Row {idx}: {vehicle_cols}")
+            if created:
+                messages.success(request, f"{created} vehicles imported successfully.")
+            else:
+                messages.warning(request, "No vehicles were imported.")
+            for err in errors:
+                messages.warning(request, err)
+            return redirect("bulk_vehicle_entry")
+        except Exception as e:
+            messages.error(request, _("Error reading Excel file: {}").format(str(e)))
+            return redirect('bulk_vehicle_entry')
+
+    return render(request, 'access/bulk_vehicle_entry.html', {'excel_form': excel_form})
 
 #=================bulk vehicle save======================================
 @login_required(login_url='signin')
 def bulk_vehicle_save(request):
-    if request.method == "POST":
+    if request.method == "POST" and request.FILES.get("excel_file"):
+        excel_file = request.FILES["excel_file"]
+        created = 0
+        errors = []
         try:
             data = json.loads(request.body)
             created = 0
@@ -431,73 +507,6 @@ def registered_vehicles_list(request):
         'selected_status':     selected_status,       # ← keeps status selected
     }
     return render(request, template, context)
-
-#=================allowed vehicles excel download===============================
-def export_filtered_data(request):
-    # Get the query parameters from the request
-    query = request.GET.get('q', '')
-    category_id = request.GET.get('category', '')
-    area_id = request.GET.get('area', '')
-    selected_year = request.GET.get('year', '')
-    selected_status = request.GET.get('status', '')
-    today = timezone.now().date()
-    # Query the filtered data
-    vehicles = AllowedVehicles.objects.all().order_by('-timestamp').prefetch_related('area', 'categ')
-    if query:
-        vehicles = vehicles.filter(
-            Q(identification_nr__icontains=query) |
-            Q(owner__icontains=query)
-        )
-    if category_id:
-        vehicles = vehicles.filter(categ_id=category_id)
-    if area_id:
-        vehicles = vehicles.filter(area__id=area_id)
-    # --- Authorization year filter (year permit was issued) ---
-    if selected_year:
-        vehicles = vehicles.filter(start_date__year=selected_year)
-    # --- Status filter ---
-    if selected_status == 'active':
-        vehicles = vehicles.filter(end_date__gte=today)
-    elif selected_status == 'expired':
-        vehicles = vehicles.filter(end_date__lt=today)
-
-    # Create an HTTP response with the CSV content
-    response = HttpResponse(content_type='text/csv; charset=utf-8-sig')  # utf-8-sig for Excel compatibility
-    filename = f"filtered_vehicles_{timezone.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
-
-    writer = csv.writer(response)
-    
-    # Write the header row
-    headers = [
-        'Proprietar', 
-        'Număr de înmatriculare',
-        'Tip vehicul',
-        'Zone autorizate', 
-        'Permit Nr.', 
-        'Dată Start', 
-        'Dată Sfârșit',
-        'Descriere'
-
-    ]
-    writer.writerow(headers)
-
-    # Write the data rows
-    for vehicle in vehicles:
-        authorized_areas = ', '.join([area.name for area in vehicle.area.all()])
-        writer.writerow([
-            vehicle.owner,
-            vehicle.identification_nr,
-            vehicle.categ,
-            authorized_areas,
-            vehicle.permit_nr,
-            vehicle.start_date.strftime('%Y-%m-%d'),
-            vehicle.end_date.strftime('%Y-%m-%d'),
-            vehicle.description
-        ])
-
-    return response
-
 
 #=================laws===============================
 def laws(request):

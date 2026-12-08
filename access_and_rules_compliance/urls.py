@@ -4,7 +4,7 @@ from django.conf.urls.static import static
 from .views import (
     allowed_vehicles, laws, search_laws, single_vehicle_upload, bulk_vehicle_entry,
     registered_vehicles_list, add_vehicle_category, add_vehicle_access_area, get_dropdown_data,
-    bulk_vehicle_save, vehicle_detail, edit_vehicle, delete_vehicle,export_filtered_data
+    bulk_vehicle_save, vehicle_detail, edit_vehicle, delete_vehicle
 )
 
 
@@ -33,11 +33,7 @@ urlpatterns = [
     
     # API URLs
     path('api/dropdown-data/', get_dropdown_data, name='dropdown_data'),
-
-    # export xcel
-    path('export_filtered_data/', export_filtered_data, name='export_filtered_data')
 ]
-
 # Static and media files
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
